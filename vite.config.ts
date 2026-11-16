@@ -5,10 +5,22 @@ import path from 'node:path';
 export default defineConfig({
   root: 'client',
   publicDir: path.resolve(process.cwd(), 'public'),
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: 'sirasense-disable-middleware-hmr-client',
+      transformIndexHtml: {
+        order: 'post',
+        handler(html: string) {
+          return html.replace('<script type="module" src="/@vite/client"></script>\n', '');
+        },
+      },
+    },
+  ],
   server: {
     port: 5173,
     strictPort: true,
+    hmr: false,
   },
   build: {
     outDir: '../dist/client',

@@ -1,5 +1,6 @@
 import cors from 'cors';
 import express, { type Request, type Response } from 'express';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
@@ -226,7 +227,20 @@ function distanceMeters(latitudeA: number, longitudeA: number, latitudeB: number
 
 async function start() {
   if (!isProduction) {
-    const vite = await createViteServer({ root: path.join(projectRoot, 'client'), publicDir: path.join(projectRoot, 'public'), server: { middlewareMode: true }, appType: 'spa' });
+    const vite = await createViteServer({ root: path.join(projectRoot, 'client'), publicDir: path.join(projectRoot, 'public'), server: { middlewareMode: true, hmr: false }, appType: 'spa' });
+    const clientTemplate = await readFile(path.join(projectRoot, 'client/index.html'), 'utf8');
+    app.use(async (req, res, next) => {
+      const requestPath = req.path;
+      const isSpaPage = req.method === 'GET' && !requestPath.startsWith('/api/') && !requestPath.startsWith('/@') && !path.extname(requestPath);
+      if (!isSpaPage) return next();
+      try {
+        const html = (await vite.transformIndexHtml(req.originalUrl, clientTemplate)).replace('<script type="module" src="/@vite/client"></script>\n', '');
+        res.status(200).type('html').send(html);
+      } catch (error) {
+        vite.ssrFixStacktrace(error as Error);
+        next(error);
+      }
+    });
     app.use(vite.middlewares);
   } else {
     app.use(express.static(path.join(projectRoot, 'dist/client')));
