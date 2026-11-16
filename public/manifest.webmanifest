@@ -1,0 +1,10 @@
+{
+  "name": "SiraSense",
+  "short_name": "SiraSense",
+  "description": "Road-hazard reporting and prioritization for selected urban areas in Addis Ababa.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f4ef",
+  "theme_color": "#171a1d",
+  "icons": []
+}

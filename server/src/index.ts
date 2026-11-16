@@ -1,0 +1,240 @@
+import cors from 'cors';
+import express, { type Request, type Response } from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createServer as createViteServer } from 'vite';
+import { z } from 'zod';
+import type { CreateReportInput, DashboardStats, Hazard } from '../../shared/types.js';
+import { databaseConfigured, query } from './db.js';
+import { calculatePriority } from './priority.js';
+import { loginSchema, registerSchema, loginUser, registerUser, requireAuth, requireRole } from './auth.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const projectRoot = path.resolve(__dirname, '../..');
+const isProduction = process.env.NODE_ENV === 'production';
+
+const categoryLabels: Record<string, string> = {
+  POTHOLE: 'Pothole',
+  FLOODED_ROAD: 'Flooded road',
+  OPEN_MANHOLE: 'Open manhole',
+  DAMAGED_SIDEWALK: 'Damaged sidewalk',
+  MISSING_SIGN: 'Missing sign',
+  UNSAFE_CROSSING: 'Unsafe crossing',
+};
+
+const mockHazards: Hazard[] = [
+  {
+    id: 'hazard-1', trackingNumber: 'SIRA-2026-00001', title: 'Deep pothole beside the university gate', category: 'POTHOLE',
+    description: 'A deep road depression is forcing cars and minibus passengers into the opposing lane.', severity: 'HIGH', urgency: 78,
+    confirmations: 9, proximityScore: 100, priorityScore: 77.92, status: 'VERIFIED', latitude: 9.0027, longitude: 38.7619,
+    subCity: 'Yeka', woreda: '08', landmark: 'Unity University main gate', reportCount: 4, createdAt: '2026-11-12T08:30:00Z', updatedAt: '2026-11-15T05:10:00Z',
+  },
+  {
+    id: 'hazard-2', trackingNumber: 'SIRA-2026-00002', title: 'Flooding across the Mexico Square approach', category: 'FLOODED_ROAD',
+    description: 'Standing water covers part of the right lane after rainfall and reduces visibility at night.', severity: 'CRITICAL', urgency: 92,
+    confirmations: 3, proximityScore: 100, priorityScore: 85.95, status: 'UNDER_REVIEW', latitude: 9.0105, longitude: 38.7496,
+    subCity: 'Kirkos', woreda: '02', landmark: 'Mexico Square east approach', reportCount: 2, createdAt: '2026-11-14T18:15:00Z', updatedAt: '2026-11-15T06:05:00Z',
+  },
+  {
+    id: 'hazard-3', trackingNumber: 'SIRA-2026-00003', title: 'Loose manhole cover near the hospital entrance', category: 'OPEN_MANHOLE',
+    description: 'The cover shifts when vehicles pass and leaves a dangerous opening near the pedestrian edge.', severity: 'HIGH', urgency: 70,
+    confirmations: 1, proximityScore: 100, priorityScore: 74.76, status: 'PENDING', latitude: 9.0171, longitude: 38.7618,
+    subCity: 'Arada', woreda: '03', landmark: 'Hospital ambulance entrance', reportCount: 1, createdAt: '2026-11-15T04:20:00Z', updatedAt: '2026-11-15T04:20:00Z',
+  },
+];
+let demoHazards = [...mockHazards];
+const demoConfirmations = new Map<string, Set<string>>();
+
+const reportSchema = z.object({
+  category: z.enum(['POTHOLE', 'FLOODED_ROAD', 'OPEN_MANHOLE', 'DAMAGED_SIDEWALK', 'MISSING_SIGN', 'UNSAFE_CROSSING']),
+  title: z.string().trim().min(5).max(160),
+  description: z.string().trim().min(15).max(2000),
+  severity: z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']),
+  urgency: z.coerce.number().int().min(0).max(100),
+  latitude: z.coerce.number().min(8.8).max(9.15),
+  longitude: z.coerce.number().min(38.65).max(38.9),
+  subCity: z.string().trim().min(2).max(80),
+  landmark: z.string().trim().max(160).default(''),
+});
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({ ok: true, service: 'sirasense-api', persistence: databaseConfigured ? 'postgresql-postgis-when-migrated' : 'mock-development-data' });
+});
+
+app.post('/api/auth/register', (req: Request, res: Response) => {
+  const parsed = registerSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: 'Enter a valid name, email, and password of at least eight characters.', issues: parsed.error.flatten() });
+  try {
+    return res.status(201).json({ user: registerUser(parsed.data) });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'EMAIL_EXISTS') return res.status(409).json({ message: 'An account with that email already exists.' });
+    return res.status(500).json({ message: 'Could not create the account.' });
+  }
+});
+
+app.post('/api/auth/login', (req: Request, res: Response) => {
+  const parsed = loginSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: 'Enter a valid email and password.' });
+  const result = loginUser(parsed.data);
+  if (!result) return res.status(401).json({ message: 'Email or password is incorrect.' });
+  return res.json(result);
+});
+
+app.get('/api/auth/me', requireAuth, (req: Request, res: Response) => {
+  return res.json({ user: (req as Request & { user: unknown }).user });
+});
+
+app.get('/api/stats', async (_req: Request, res: Response<DashboardStats>) => {
+  const current = await loadHazards();
+  res.json({
+    activeHazards: current.filter((hazard) => !['RESOLVED', 'REJECTED'].includes(hazard.status)).length,
+    awaitingReview: current.filter((hazard) => ['PENDING', 'UNDER_REVIEW'].includes(hazard.status)).length,
+    criticalHazards: current.filter((hazard) => hazard.priorityScore >= 80).length,
+    resolvedThisMonth: 12,
+  });
+});
+
+app.get('/api/hazards', async (_req: Request, res: Response<Hazard[]>) => {
+  const current = await loadHazards();
+  res.json([...current].sort((a, b) => b.priorityScore - a.priorityScore));
+});
+
+app.get('/api/hazards/:id', async (req: Request, res: Response) => {
+  const current = await loadHazards();
+  const hazard = current.find((item) => item.id === req.params.id);
+  if (!hazard) return res.status(404).json({ message: 'Hazard not found' });
+  return res.json(hazard);
+});
+
+app.get('/api/hazards/:id/duplicate-candidates', async (req: Request, res: Response) => {
+  const current = await loadHazards();
+  const source = current.find((item) => item.id === req.params.id);
+  if (!source) return res.status(404).json({ message: 'Hazard not found' });
+  const candidates = current
+    .filter((item) => item.id !== source.id && item.category === source.category)
+    .map((item) => ({ hazard: item, distanceMeters: Math.round(distanceMeters(source.latitude, source.longitude, item.latitude, item.longitude)) }))
+    .filter((item) => item.distanceMeters <= 500)
+    .sort((a, b) => a.distanceMeters - b.distanceMeters);
+  return res.json({ radiusMeters: 500, candidates });
+});
+
+app.post('/api/hazards/:id/confirm', requireAuth, async (req: Request, res: Response) => {
+  if (databaseConfigured) return res.status(501).json({ message: 'Confirmation persistence is waiting for the PostgreSQL repository.' });
+  const hazard = demoHazards.find((item) => item.id === req.params.id);
+  const user = (req as Request & { user: { id: string } }).user;
+  if (!hazard) return res.status(404).json({ message: 'Hazard not found' });
+  const users = demoConfirmations.get(hazard.id) ?? new Set<string>();
+  if (users.has(user.id)) return res.status(409).json({ message: 'You have already confirmed this hazard.', hazard });
+  users.add(user.id);
+  demoConfirmations.set(hazard.id, users);
+  hazard.confirmations += 1;
+  hazard.priorityScore = calculatePriority({ severity: hazard.severity, urgency: hazard.urgency, confirmations: hazard.confirmations, proximityScore: hazard.proximityScore });
+  hazard.updatedAt = new Date().toISOString();
+  return res.json({ message: 'Confirmation recorded.', hazard });
+});
+
+app.patch('/api/hazards/:id/status', requireAuth, requireRole('ADMINISTRATOR', 'SUPER_ADMIN'), (req: Request, res: Response) => {
+  if (databaseConfigured) return res.status(501).json({ message: 'Status persistence is waiting for the PostgreSQL repository.' });
+  const statusSchema = z.object({ status: z.enum(['PENDING', 'UNDER_REVIEW', 'VERIFIED', 'IN_PROGRESS', 'RESOLVED', 'REJECTED']), reason: z.string().trim().min(3).max(500) });
+  const parsed = statusSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: 'A valid status and review reason are required.' });
+  const hazard = demoHazards.find((item) => item.id === req.params.id);
+  if (!hazard) return res.status(404).json({ message: 'Hazard not found' });
+  const previousStatus = hazard.status;
+  hazard.status = parsed.data.status;
+  hazard.updatedAt = new Date().toISOString();
+  return res.json({ message: `Status changed from ${previousStatus} to ${hazard.status}.`, hazard, history: { previousStatus, newStatus: hazard.status, reason: parsed.data.reason } });
+});
+
+app.post('/api/reports', (req: Request, res: Response) => {
+  const parsed = reportSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: 'Please correct the highlighted fields.', issues: parsed.error.flatten() });
+
+  const input: CreateReportInput = parsed.data;
+  const id = `hazard-${demoHazards.length + 1}`;
+  const nextNumber = String(demoHazards.length + 1).padStart(5, '0');
+  const created: Hazard = {
+    id,
+    trackingNumber: `SIRA-2026-${nextNumber}`,
+    title: input.title,
+    category: input.category,
+    description: input.description,
+    severity: input.severity,
+    urgency: input.urgency,
+    confirmations: 0,
+    proximityScore: 50,
+    priorityScore: calculatePriority({ severity: input.severity, urgency: input.urgency, confirmations: 0, proximityScore: 50 }),
+    status: 'PENDING',
+    latitude: input.latitude,
+    longitude: input.longitude,
+    subCity: input.subCity,
+    woreda: 'To be verified',
+    landmark: input.landmark,
+    reportCount: 1,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  demoHazards = [created, ...demoHazards];
+  return res.status(201).json({ message: 'Report received for review.', hazard: created });
+});
+
+app.get('/api/meta/categories', (_req: Request, res: Response) => {
+  res.json(Object.entries(categoryLabels).map(([value, label]) => ({ value, label })));
+});
+
+async function loadHazards(): Promise<Hazard[]> {
+  if (!databaseConfigured) return demoHazards;
+  try {
+    const result = await query<Record<string, unknown>>(`
+      SELECT id::text, tracking_number, title, category, description, severity, urgency_val,
+        confirmations_count, proximity_score, priority_score, status,
+        ST_Y(location::geometry) AS latitude, ST_X(location::geometry) AS longitude,
+        sub_city, woreda, landmark, report_count, created_at, updated_at
+      FROM hazards
+      WHERE status <> 'REJECTED'
+      ORDER BY priority_score DESC, updated_at DESC
+    `);
+    return result.rows.map(toHazard);
+  } catch (error) {
+    console.warn('PostgreSQL read failed; using synthetic development data:', error instanceof Error ? error.message : error);
+    return demoHazards;
+  }
+}
+
+function toHazard(row: Record<string, unknown>): Hazard {
+  return {
+    id: String(row.id), trackingNumber: String(row.tracking_number), title: String(row.title), category: row.category as Hazard['category'],
+    description: String(row.description), severity: row.severity as Hazard['severity'], urgency: Number(row.urgency_val), confirmations: Number(row.confirmations_count),
+    proximityScore: Number(row.proximity_score), priorityScore: Number(row.priority_score), status: row.status as Hazard['status'], latitude: Number(row.latitude), longitude: Number(row.longitude),
+    subCity: String(row.sub_city), woreda: String(row.woreda ?? ''), landmark: String(row.landmark ?? ''), reportCount: Number(row.report_count), createdAt: new Date(String(row.created_at)).toISOString(), updatedAt: new Date(String(row.updated_at)).toISOString(),
+  };
+}
+
+function distanceMeters(latitudeA: number, longitudeA: number, latitudeB: number, longitudeB: number) {
+  const radius = 6371000;
+  const radians = (degrees: number) => degrees * Math.PI / 180;
+  const dLat = radians(latitudeB - latitudeA);
+  const dLon = radians(longitudeB - longitudeA);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(radians(latitudeA)) * Math.cos(radians(latitudeB)) * Math.sin(dLon / 2) ** 2;
+  return radius * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+async function start() {
+  if (!isProduction) {
+    const vite = await createViteServer({ root: path.join(projectRoot, 'client'), publicDir: path.join(projectRoot, 'public'), server: { middlewareMode: true }, appType: 'spa' });
+    app.use(vite.middlewares);
+  } else {
+    app.use(express.static(path.join(projectRoot, 'dist/client')));
+    app.get(/.*/, (_req, res) => res.sendFile(path.join(projectRoot, 'dist/client/index.html')));
+  }
+
+  const port = Number(process.env.PORT ?? 3000);
+  app.listen(port, '0.0.0.0', () => console.log(`SiraSense listening on http://0.0.0.0:${port}`));
+}
+
+start().catch((error) => { console.error(error); process.exit(1); });
