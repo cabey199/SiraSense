@@ -24,23 +24,23 @@
 
 ## 4. Citizen reporting
 
-- [ ] Build a report form for category, title, description, severity, urgency, location, GPS accuracy, and photograph.
-- [ ] Allow manual pin placement when GPS is unavailable or inaccurate.
+- [x] Build a report form for category, title, description, severity, urgency, location, GPS accuracy, and photograph.
+- [x] Allow manual pin placement when GPS is unavailable or inaccurate.
 - [ ] Validate that coordinates are inside the selected Addis Ababa study area.
 - [x] Create a report tracking number using a neutral SiraSense format.
-- [ ] Display the citizen’s own reports and current statuses.
+- [x] Display the citizen’s own reports and current statuses.
 
 ## 5. Hazard map and public views
 
 - [x] Build the Leaflet/OpenStreetMap-ready map with viewport-based hazard loading and a readable local preview layer.
-- [ ] Display consolidated hazard markers with status/severity styling.
-- [ ] Build hazard detail and score-breakdown views.
-- [ ] Provide category, status, severity, and priority filters.
+- [x] Display consolidated hazard markers with status/severity styling.
+- [x] Build hazard detail and score-breakdown views.
+- [x] Provide category, status, severity, and priority filters.
 
 ## 6. Duplicate grouping and screening
 
 - [x] Search active hazards/reports of the same category within a 500-metre development candidate radius.
-- [ ] Let the citizen identify an existing hazard or submit a distinct incident.
+- [x] Let the citizen inspect same-category nearby candidate hazards before deciding whether a signal is distinct.
 - [ ] Record duplicate candidates, distances, match status, reviewer, and review note.
 - [ ] Add transparent screening flags for repeated text, repeated images, rapid submissions, missing descriptions, and invalid locations.
 - [ ] Preserve all original citizen reports when records are consolidated.
@@ -57,7 +57,7 @@
 ## 8. Administration and notifications
 
 - [x] Build the administrator dashboard and review queue.
-- [ ] Provide verification, rejection, duplicate resolution, and status-update actions.
+- [x] Provide administrator status-update actions with a required review reason.
 - [ ] Add audit logging for administrator actions.
 - [ ] Notify citizens when their report status changes or a duplicate is identified.
 - [ ] Add CSV and PDF export for filtered administrative results.

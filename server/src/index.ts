@@ -8,7 +8,7 @@ import { z } from 'zod';
 import type { CreateReportInput, DashboardStats, Hazard } from '../../shared/types.js';
 import { databaseConfigured, query } from './db.js';
 import { calculatePriority } from './priority.js';
-import { loginSchema, registerSchema, loginUser, registerUser, requireAuth, requireRole } from './auth.js';
+import { loginSchema, registerSchema, loginUser, registerUser, requireAuth, requireRole, verifyToken } from './auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -46,6 +46,7 @@ const mockHazards: Hazard[] = [
 ];
 let demoHazards = [...mockHazards];
 const demoConfirmations = new Map<string, Set<string>>();
+const reportOwnerIds = new Map<string, Set<string>>();
 
 const reportSchema = z.object({
   category: z.enum(['POTHOLE', 'FLOODED_ROAD', 'OPEN_MANHOLE', 'DAMAGED_SIDEWALK', 'MISSING_SIGN', 'UNSAFE_CROSSING']),
@@ -124,6 +125,13 @@ app.get('/api/hazards/:id/duplicate-candidates', async (req: Request, res: Respo
   return res.json({ radiusMeters: 500, candidates });
 });
 
+app.get('/api/reports/mine', requireAuth, async (req: Request, res: Response) => {
+  if (databaseConfigured) return res.status(501).json({ message: 'Personal report retrieval is waiting for the PostgreSQL repository.' });
+  const user = (req as Request & { user: { id: string } }).user;
+  const ownedIds = reportOwnerIds.get(user.id) ?? new Set<string>();
+  return res.json(demoHazards.filter((hazard) => ownedIds.has(hazard.id)));
+});
+
 app.post('/api/hazards/:id/confirm', requireAuth, async (req: Request, res: Response) => {
   if (databaseConfigured) return res.status(501).json({ message: 'Confirmation persistence is waiting for the PostgreSQL repository.' });
   const hazard = demoHazards.find((item) => item.id === req.params.id);
@@ -181,6 +189,13 @@ app.post('/api/reports', (req: Request, res: Response) => {
     updatedAt: new Date().toISOString(),
   };
   demoHazards = [created, ...demoHazards];
+  const token = req.header('authorization')?.startsWith('Bearer ') ? req.header('authorization')!.slice(7) : '';
+  const user = token ? verifyToken(token) : null;
+  if (user) {
+    const ownedIds = reportOwnerIds.get(user.id) ?? new Set<string>();
+    ownedIds.add(created.id);
+    reportOwnerIds.set(user.id, ownedIds);
+  }
   return res.status(201).json({ message: 'Report received for review.', hazard: created });
 });
 

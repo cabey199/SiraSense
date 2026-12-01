@@ -1,1 +1,1 @@
-{"routes":[{"path":"/","title":"SiraSense dashboard"},{"path":"/report","title":"Report a hazard"},{"path":"/hazards","title":"Hazard map"},{"path":"/admin","title":"Administrator review"},{"path":"/login","title":"Sign in to SiraSense"}]}
+{"routes":[{"path":"/","title":"SiraSense dashboard"},{"path":"/report","title":"Report a hazard"},{"path":"/hazards","title":"Hazard map"},{"path":"/hazards/:id","title":"Hazard detail"},{"path":"/my-reports","title":"My reports"},{"path":"/admin","title":"Administrator review"},{"path":"/login","title":"Sign in to SiraSense"}]}
