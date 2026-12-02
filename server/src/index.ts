@@ -256,6 +256,7 @@ async function start() {
         next(error);
       }
     });
+    app.get('/@vite/client', (_req, res) => res.status(200).type('js').send(''));
     app.use(vite.middlewares);
   } else {
     app.use(express.static(path.join(projectRoot, 'dist/client')));
