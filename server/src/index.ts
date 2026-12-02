@@ -256,7 +256,29 @@ async function start() {
         next(error);
       }
     });
-    app.get('/@vite/client', (_req, res) => res.status(200).type('js').send(''));
+    app.get('/@vite/client', (_req, res) => res.status(200).type('js').send(`
+      const noop = () => {};
+      const styles = new Map();
+      export function createHotContext() {
+        return { accept: noop, dispose: noop, decline: noop, invalidate: noop, prune: noop, on: noop };
+      }
+      export const ErrorOverlay = class {};
+      export const injectQuery = (url) => url;
+      export function updateStyle(id, content) {
+        let style = styles.get(id);
+        if (!style) {
+          style = document.createElement('style');
+          style.setAttribute('data-vite-dev-id', id);
+          document.head.appendChild(style);
+          styles.set(id, style);
+        }
+        style.textContent = content;
+      }
+      export function removeStyle(id) {
+        styles.get(id)?.remove();
+        styles.delete(id);
+      }
+    `));
     app.use(vite.middlewares);
   } else {
     app.use(express.static(path.join(projectRoot, 'dist/client')));
