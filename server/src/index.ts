@@ -249,7 +249,7 @@ async function start() {
       const isSpaPage = req.method === 'GET' && !requestPath.startsWith('/api/') && !requestPath.startsWith('/@') && !path.extname(requestPath);
       if (!isSpaPage) return next();
       try {
-        const html = (await vite.transformIndexHtml(req.originalUrl, clientTemplate)).replace('<script type="module" src="/@vite/client"></script>\n', '');
+        const html = (await vite.transformIndexHtml(req.originalUrl, clientTemplate)).replace(/<script\b[^>]*src=["']\/@vite\/client["'][^>]*><\/script>\s*/g, '');
         res.status(200).type('html').send(html);
       } catch (error) {
         vite.ssrFixStacktrace(error as Error);

@@ -12,7 +12,7 @@ export default defineConfig({
       transformIndexHtml: {
         order: 'post',
         handler(html: string) {
-          return html.replace('<script type="module" src="/@vite/client"></script>\n', '');
+          return html.replace(/<script\b[^>]*src=["']\/@vite\/client["'][^>]*><\/script>\s*/g, '');
         },
       },
     },
