@@ -4,7 +4,7 @@ SiraSense is a civic road-hazard reporting and risk-prioritization prototype for
 
 ## Current implementation slice
 
-The current slice includes a React/Vite map-led dashboard, interactive Leaflet hazard markers, search and category/status filters, hazard detail pages with transparent priority breakdowns, a responsive citizen report form with manual map-pin placement and browser geolocation, account login/registration, a citizen My Reports view, community confirmations, nearby duplicate candidates, and administrator status updates with review reasons. The Express REST API is intentionally mock-backed during development so the Preview can run before a PostgreSQL connection is configured. The health response labels this state as `mock-development-data`.
+The current slice includes a React/Vite map-led dashboard, interactive Leaflet hazard markers, search and category/status filters, hazard detail pages with transparent priority breakdowns, a responsive citizen report form with manual map-pin placement and browser geolocation, account login/registration, a citizen My Reports view, community confirmations, nearby duplicate candidates, and administrator status updates with review reasons. The Express REST API uses a mock adapter when no PostgreSQL connection is configured, and switches to a transaction-backed PostgreSQL/PostGIS repository when `POSTGRES_URL` is available. The health response identifies the active persistence mode.
 
 ## Run locally
 
@@ -27,4 +27,4 @@ The spatial adapter uses `POSTGRES_URL` only. A generic `DATABASE_URL` supplied 
 
 Seed data is synthetic and exists only for development and demonstrations. The application does not claim AACRA integration or official institutional adoption.
 
-The in-memory development adapter resets when the server restarts. PostgreSQL persistence, report-image storage, audit logs, notifications, and offline synchronization remain the next implementation stage.
+Without `POSTGRES_URL`, the in-memory development adapter resets when the server restarts. With PostgreSQL configured, users, reports, confirmations, status history, administrator activity, notifications, sensitive-facility proximity, duplicate candidates, and viewport-filtered hazard reads use the database. Report-image storage, citizen notification UI, offline synchronization, and duplicate decision persistence remain open implementation stages.

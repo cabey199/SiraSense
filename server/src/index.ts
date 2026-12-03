@@ -9,6 +9,7 @@ import type { CreateReportInput, DashboardStats, Hazard } from '../../shared/typ
 import { databaseConfigured, query } from './db.js';
 import { calculatePriority } from './priority.js';
 import { loginSchema, registerSchema, loginUser, registerUser, requireAuth, requireRole, verifyToken } from './auth.js';
+import { confirmHazard, createReport, findDuplicateCandidates, listHazards, listReportsForUser, updateHazardStatus, type HazardViewport } from './repository.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -64,27 +65,41 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-app.get('/api/health', (_req: Request, res: Response) => {
-  res.json({ ok: true, service: 'sirasense-api', persistence: databaseConfigured ? 'postgresql-postgis-when-migrated' : 'mock-development-data' });
+app.get('/api/health', async (_req: Request, res: Response) => {
+  if (databaseConfigured) {
+    try {
+      await query('SELECT 1 FROM system_settings LIMIT 1');
+      return res.json({ ok: true, service: 'sirasense-api', persistence: 'postgresql-postgis' });
+    } catch {
+      return res.status(503).json({ ok: false, service: 'sirasense-api', persistence: 'postgresql-postgis', message: 'Database migration or connection is not ready.' });
+    }
+  }
+  return res.json({ ok: true, service: 'sirasense-api', persistence: 'mock-development-data' });
 });
 
-app.post('/api/auth/register', (req: Request, res: Response) => {
+app.post('/api/auth/register', async (req: Request, res: Response) => {
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ message: 'Enter a valid name, email, and password of at least eight characters.', issues: parsed.error.flatten() });
   try {
-    return res.status(201).json({ user: registerUser(parsed.data) });
+    return res.status(201).json({ user: await registerUser(parsed.data) });
   } catch (error) {
     if (error instanceof Error && error.message === 'EMAIL_EXISTS') return res.status(409).json({ message: 'An account with that email already exists.' });
+    if (error instanceof Error && error.message === 'DATABASE_UNAVAILABLE') return res.status(503).json({ message: 'The account service is temporarily unavailable.' });
     return res.status(500).json({ message: 'Could not create the account.' });
   }
 });
 
-app.post('/api/auth/login', (req: Request, res: Response) => {
+app.post('/api/auth/login', async (req: Request, res: Response) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ message: 'Enter a valid email and password.' });
-  const result = loginUser(parsed.data);
-  if (!result) return res.status(401).json({ message: 'Email or password is incorrect.' });
-  return res.json(result);
+  try {
+    const result = await loginUser(parsed.data);
+    if (!result) return res.status(401).json({ message: 'Email or password is incorrect.' });
+    return res.json(result);
+  } catch (error) {
+    if (error instanceof Error && error.message === 'DATABASE_UNAVAILABLE') return res.status(503).json({ message: 'The account service is temporarily unavailable.' });
+    return res.status(500).json({ message: 'Could not complete the sign-in request.' });
+  }
 });
 
 app.get('/api/auth/me', requireAuth, (req: Request, res: Response) => {
@@ -101,8 +116,8 @@ app.get('/api/stats', async (_req: Request, res: Response<DashboardStats>) => {
   });
 });
 
-app.get('/api/hazards', async (_req: Request, res: Response<Hazard[]>) => {
-  const current = await loadHazards();
+app.get('/api/hazards', async (req: Request, res: Response<Hazard[]>) => {
+  const current = await loadHazards(parseViewport(req));
   res.json([...current].sort((a, b) => b.priorityScore - a.priorityScore));
 });
 
@@ -114,6 +129,10 @@ app.get('/api/hazards/:id', async (req: Request, res: Response) => {
 });
 
 app.get('/api/hazards/:id/duplicate-candidates', async (req: Request, res: Response) => {
+  if (databaseConfigured) {
+    try { return res.json({ radiusMeters: 500, candidates: await findDuplicateCandidates(String(req.params.id)) }); }
+    catch { return res.status(503).json({ message: 'The duplicate review service is temporarily unavailable.' }); }
+  }
   const current = await loadHazards();
   const source = current.find((item) => item.id === req.params.id);
   if (!source) return res.status(404).json({ message: 'Hazard not found' });
@@ -126,14 +145,25 @@ app.get('/api/hazards/:id/duplicate-candidates', async (req: Request, res: Respo
 });
 
 app.get('/api/reports/mine', requireAuth, async (req: Request, res: Response) => {
-  if (databaseConfigured) return res.status(501).json({ message: 'Personal report retrieval is waiting for the PostgreSQL repository.' });
   const user = (req as Request & { user: { id: string } }).user;
+  if (databaseConfigured) {
+    try { return res.json(await listReportsForUser(user.id)); }
+    catch { return res.status(503).json({ message: 'The report service is temporarily unavailable.' }); }
+  }
   const ownedIds = reportOwnerIds.get(user.id) ?? new Set<string>();
   return res.json(demoHazards.filter((hazard) => ownedIds.has(hazard.id)));
 });
 
 app.post('/api/hazards/:id/confirm', requireAuth, async (req: Request, res: Response) => {
-  if (databaseConfigured) return res.status(501).json({ message: 'Confirmation persistence is waiting for the PostgreSQL repository.' });
+  if (databaseConfigured) {
+    const user = (req as Request & { user: { id: string } }).user;
+    try { return res.json({ message: 'Confirmation recorded.', hazard: await confirmHazard(String(req.params.id), user.id) }); }
+    catch (error) {
+      if (error instanceof Error && error.message === 'ALREADY_CONFIRMED') return res.status(409).json({ message: 'You have already confirmed this hazard.' });
+      if (error instanceof Error && error.message === 'HAZARD_NOT_FOUND') return res.status(404).json({ message: 'Hazard not found' });
+      return res.status(503).json({ message: 'The confirmation service is temporarily unavailable.' });
+    }
+  }
   const hazard = demoHazards.find((item) => item.id === req.params.id);
   const user = (req as Request & { user: { id: string } }).user;
   if (!hazard) return res.status(404).json({ message: 'Hazard not found' });
@@ -148,10 +178,18 @@ app.post('/api/hazards/:id/confirm', requireAuth, async (req: Request, res: Resp
 });
 
 app.patch('/api/hazards/:id/status', requireAuth, requireRole('ADMINISTRATOR', 'SUPER_ADMIN'), (req: Request, res: Response) => {
-  if (databaseConfigured) return res.status(501).json({ message: 'Status persistence is waiting for the PostgreSQL repository.' });
   const statusSchema = z.object({ status: z.enum(['PENDING', 'UNDER_REVIEW', 'VERIFIED', 'IN_PROGRESS', 'RESOLVED', 'REJECTED']), reason: z.string().trim().min(3).max(500) });
   const parsed = statusSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ message: 'A valid status and review reason are required.' });
+  if (databaseConfigured) {
+    const user = (req as Request & { user: { id: string } }).user;
+    return updateHazardStatus(String(req.params.id), parsed.data.status, parsed.data.reason, user.id)
+      .then(({ hazard, previousStatus }) => res.json({ message: `Status changed from ${previousStatus} to ${hazard.status}.`, hazard, history: { previousStatus, newStatus: hazard.status, reason: parsed.data.reason } }))
+      .catch((error: unknown) => {
+        if (error instanceof Error && error.message === 'HAZARD_NOT_FOUND') return res.status(404).json({ message: 'Hazard not found' });
+        return res.status(503).json({ message: 'The review service is temporarily unavailable.' });
+      });
+  }
   const hazard = demoHazards.find((item) => item.id === req.params.id);
   if (!hazard) return res.status(404).json({ message: 'Hazard not found' });
   const previousStatus = hazard.status;
@@ -160,11 +198,18 @@ app.patch('/api/hazards/:id/status', requireAuth, requireRole('ADMINISTRATOR', '
   return res.json({ message: `Status changed from ${previousStatus} to ${hazard.status}.`, hazard, history: { previousStatus, newStatus: hazard.status, reason: parsed.data.reason } });
 });
 
-app.post('/api/reports', (req: Request, res: Response) => {
+app.post('/api/reports', async (req: Request, res: Response) => {
   const parsed = reportSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ message: 'Please correct the highlighted fields.', issues: parsed.error.flatten() });
 
   const input: CreateReportInput = parsed.data;
+  if (databaseConfigured) {
+    const token = req.header('authorization')?.startsWith('Bearer ') ? req.header('authorization')!.slice(7) : '';
+    const user = token ? verifyToken(token) : null;
+    if (!user) return res.status(401).json({ message: 'Sign in before submitting a report.' });
+    try { return res.status(201).json({ message: 'Report received for review.', hazard: await createReport(input, user.id) }); }
+    catch { return res.status(503).json({ message: 'The report service is temporarily unavailable.' }); }
+  }
   const id = `hazard-${demoHazards.length + 1}`;
   const nextNumber = String(demoHazards.length + 1).padStart(5, '0');
   const created: Hazard = {
@@ -203,32 +248,25 @@ app.get('/api/meta/categories', (_req: Request, res: Response) => {
   res.json(Object.entries(categoryLabels).map(([value, label]) => ({ value, label })));
 });
 
-async function loadHazards(): Promise<Hazard[]> {
+async function loadHazards(viewport?: HazardViewport): Promise<Hazard[]> {
   if (!databaseConfigured) return demoHazards;
   try {
-    const result = await query<Record<string, unknown>>(`
-      SELECT id::text, tracking_number, title, category, description, severity, urgency_val,
-        confirmations_count, proximity_score, priority_score, status,
-        ST_Y(location::geometry) AS latitude, ST_X(location::geometry) AS longitude,
-        sub_city, woreda, landmark, report_count, created_at, updated_at
-      FROM hazards
-      WHERE status <> 'REJECTED'
-      ORDER BY priority_score DESC, updated_at DESC
-    `);
-    return result.rows.map(toHazard);
+    return await listHazards(viewport);
   } catch (error) {
     console.warn('PostgreSQL read failed; using synthetic development data:', error instanceof Error ? error.message : error);
     return demoHazards;
   }
 }
 
-function toHazard(row: Record<string, unknown>): Hazard {
-  return {
-    id: String(row.id), trackingNumber: String(row.tracking_number), title: String(row.title), category: row.category as Hazard['category'],
-    description: String(row.description), severity: row.severity as Hazard['severity'], urgency: Number(row.urgency_val), confirmations: Number(row.confirmations_count),
-    proximityScore: Number(row.proximity_score), priorityScore: Number(row.priority_score), status: row.status as Hazard['status'], latitude: Number(row.latitude), longitude: Number(row.longitude),
-    subCity: String(row.sub_city), woreda: String(row.woreda ?? ''), landmark: String(row.landmark ?? ''), reportCount: Number(row.report_count), createdAt: new Date(String(row.created_at)).toISOString(), updatedAt: new Date(String(row.updated_at)).toISOString(),
-  };
+function parseViewport(req: Request): HazardViewport | undefined {
+  const values = ['minLat', 'minLng', 'maxLat', 'maxLng'].map((key) => {
+    const raw = req.query[key];
+    return typeof raw === 'string' ? Number(raw) : NaN;
+  });
+  if (values.some((value) => !Number.isFinite(value))) return undefined;
+  const [minLatitude, minLongitude, maxLatitude, maxLongitude] = values;
+  if (minLatitude >= maxLatitude || minLongitude >= maxLongitude) return undefined;
+  return { minLatitude, minLongitude, maxLatitude, maxLongitude };
 }
 
 function distanceMeters(latitudeA: number, longitudeA: number, latitudeB: number, longitudeB: number) {

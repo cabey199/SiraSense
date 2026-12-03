@@ -14,13 +14,15 @@
 - [x] Enforce coordinate ranges, severity values, urgency values, valid statuses, unique report confirmations, and spatial indexes.
 - [x] Add configurable duplicate radius with an initial value of 25 metres.
 - [x] Add synthetic Addis Ababa seed data labelled as development data.
-- [ ] Add database functions or service queries for nearby candidates, sensitive-facility proximity, and map viewport filtering.
+- [x] Add database functions or service queries for nearby candidates, sensitive-facility proximity, and map viewport filtering.
+- [x] Add a transaction-backed PostgreSQL repository for users, reports, hazards, confirmations, ownership, status history, activity logs, and notifications when `POSTGRES_URL` is configured.
+- [ ] Provision PostgreSQL/PostGIS, apply the migration and seed, configure `POSTGRES_URL`, and verify persistence after restart.
 
 ## 3. Authentication and authorization
 
 - [x] Implement registration, login, logout, password hashing, JWT issuance, token verification, and current-user retrieval.
 - [x] Enforce citizen, administrator, and super-administrator permissions in backend middleware.
-- [ ] Ensure protected operations do not rely only on hidden frontend controls.
+- [x] Ensure protected operations do not rely only on hidden frontend controls.
 
 ## 4. Citizen reporting
 
@@ -52,7 +54,7 @@
 - [ ] Recalculate priority when severity, urgency, confirmations, or proximity changes.
 - [ ] Show the four score factors and weights to administrators.
 - [ ] Use review states so confirmations do not automatically prove verification.
-- [ ] Record every verification and status transition in history.
+- [x] Record status transitions, administrator activity, and report-owner notifications when PostgreSQL is configured.
 
 ## 8. Administration and notifications
 
@@ -87,4 +89,4 @@
 - [x] First runnable application slice implemented.
 - [x] Database migration and synthetic seed scripts written.
 - [x] Typecheck, production build, priority tests, API smoke tests, and visual preview checks completed for the current slice.
-- [ ] PostgreSQL persistence, uploads, offline queue, admin audit log, and full academic evidence package remain open.
+- [ ] PostgreSQL provisioning/restart verification, uploads, offline queue, citizen notification UI, duplicate decisions, exports, and the full academic evidence package remain open.

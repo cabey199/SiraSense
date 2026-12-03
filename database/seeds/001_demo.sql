@@ -1,8 +1,13 @@
 INSERT INTO users (id, full_name, email, password_hash, role)
 VALUES
-  ('11111111-1111-4111-8111-111111111111', 'Demo Citizen', 'citizen@sirasense.test', 'DEMO_ONLY_NOT_A_REAL_PASSWORD_HASH', 'CITIZEN'),
-  ('22222222-2222-4222-8222-222222222222', 'Demo Administrator', 'admin@sirasense.test', 'DEMO_ONLY_NOT_A_REAL_PASSWORD_HASH', 'ADMINISTRATOR')
-ON CONFLICT (email) DO NOTHING;
+  ('11111111-1111-4111-8111-111111111111', 'Demo Citizen', 'citizen@sirasense.test', '$2b$10$fn/Eff6oFsWXrn1jWPl8d.i40LKLw7j0Upm7pg4f9nvf7XBsDWVIi', 'CITIZEN'),
+  ('22222222-2222-4222-8222-222222222222', 'Demo Administrator', 'admin@sirasense.test', '$2b$10$fn/Eff6oFsWXrn1jWPl8d.i40LKLw7j0Upm7pg4f9nvf7XBsDWVIi', 'ADMINISTRATOR')
+ON CONFLICT (email) DO UPDATE SET
+  full_name = EXCLUDED.full_name,
+  password_hash = EXCLUDED.password_hash,
+  role = EXCLUDED.role,
+  is_active = true,
+  updated_at = now();
 
 INSERT INTO sensitive_facilities (name, facility_type, location, buffer_radius_meters)
 VALUES
